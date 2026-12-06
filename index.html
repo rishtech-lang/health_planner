@@ -123,6 +123,7 @@
       <div class="toolbar">
         <button class="btn ghost" onclick="toggleTheme()" id="themeBtn">Switch Theme</button>
         <button class="btn ghost" onclick="requestRotate()">Auto Rotate</button>
+        <button class="btn ghost" type="button" onclick="logout()">Log Out</button>
         <div id="avatarCircle" class="avatar-circle" title="User initials">GU</div>
       </div>
     </section>
@@ -284,6 +285,19 @@ function renderTestimonials(){
 function addTestimonial(){ const name=tName.value.trim(), msg=tMsg.value.trim(), rating=tRating.value; if(!name||!msg) return; const list=read(K.testimonials, []); list.unshift({ id:`t_${Date.now()}_${Math.random().toString(16).slice(2,8)}`, name, msg, rating, createdAt:new Date().toLocaleString() }); write(K.testimonials, list); tName.value=''; tMsg.value=''; renderTestimonials(); }
 function removeTestimonial(id){ const list=read(K.testimonials, []).filter(t=>t.id!==id); write(K.testimonials,list); renderTestimonials(); }
 
+
+async function logout(){
+  localStorage.removeItem('bodyxp_session');
+  localStorage.removeItem('bodyxp_google_profile');
+
+  try {
+    await fetch('/auth/logout', { method: 'POST', credentials: 'include' });
+  } catch (_) {
+    // Static hosting has no logout API; clearing local session still signs out this device.
+  }
+
+  window.location.href = 'signin.html';
+}
 
 function renderSessionBadge(){
   const avatar = document.getElementById('avatarCircle');
