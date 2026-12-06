@@ -8,14 +8,12 @@
     :root { --bg:#021024; --card:#0b2a4a; --text:#e8f6ff; --muted:#9ec5dd; --primary:#4cc9f0; --danger:#fb7185; }
     *{box-sizing:border-box}
     body{margin:0; min-height:100vh; display:grid; place-items:center; font-family:Segoe UI,sans-serif; color:var(--text);
-      background:radial-gradient(circle at 20% 20%, #0b3b75 0%, transparent 40%),radial-gradient(circle at 80% 10%, #12529a 0%, transparent 35%),var(--bg);} 
+      background:radial-gradient(circle at 20% 20%, #0b3b75 0%, transparent 40%),radial-gradient(circle at 80% 10%, #12529a 0%, transparent 35%),var(--bg);}
     .card{width:min(92vw,500px); background:var(--card); border:1px solid #3f84bf; border-radius:18px; padding:22px; box-shadow:0 18px 50px rgba(0,0,0,.24)}
     h1{margin:0 0 8px} p{margin:0 0 14px; color:var(--muted); line-height:1.45}
     input,button,a.button{width:100%; border-radius:10px; border:1px solid #3f84bf; padding:12px; font-size:15px; margin-top:10px; display:block; text-align:center; text-decoration:none}
     input{background:#082543; color:var(--text)} button,a.button{background:var(--primary); color:#003049; font-weight:800; border:none; cursor:pointer}
     .ghost{background:#0f3963; color:#c7ebff; border:1px solid #5aa7dc}
-    .danger{background:var(--danger); color:#fff}
-    .row{display:grid; grid-template-columns:1fr 1fr; gap:10px}
     small{display:block; margin-top:10px; color:var(--muted); line-height:1.4}
     .profile-box{display:none; margin-top:12px; padding:12px; border:1px solid #3f84bf; border-radius:14px; background:#082543}
   </style>
@@ -34,13 +32,13 @@
 
     <section id="profileBox" class="profile-box">
       <h3>One last step</h3>
-      <p>Enter the name you want shown in BODYXP. We use it to make the circle initials on the dashboard.</p>
+      <p>Enter the name you want shown in BODYXP.</p>
       <input id="displayName" placeholder="Example: John Doe" />
-      <button type="button" onclick="saveDisplayName()">Continue to App</button>
+      <button type="button" id="continueToApp">Continue to App</button>
     </section>
 
     <small id="msg"></small>
-    <small>For production, Google OAuth Client ID and secret are configured on the backend only. Users never type a client ID.</small>
+    <small>Google OAuth credentials belong on the backend, never in this page.</small>
   </main>
 
 <script>
@@ -54,7 +52,15 @@ function getInitials(name) {
 
 function saveLocalSession(session) {
   const name = session.name || 'Guest';
-  localStorage.setItem('bodyxp_session', JSON.stringify({ ...session, initials: session.initials || getInitials(name) }));
+  localStorage.setItem('bodyxp_session', JSON.stringify({
+    ...session,
+    initials: session.initials || getInitials(name)
+  }));
+}
+
+function appUrl() {
+  const basePath = window.location.pathname.replace(/signin(?:\.html)?\/?$/, '');
+  return new URL(`${basePath}index.html`, window.location.origin).href;
 }
 
 async function fetchSession() {
@@ -65,8 +71,8 @@ async function fetchSession() {
 }
 
 async function continueGuest() {
-  const msg = document.getElementById('msg');
   const name = (document.getElementById('guestName').value || 'Guest').trim();
+
   try {
     const res = await fetch('/auth/guest', {
       method: 'POST',
@@ -77,17 +83,22 @@ async function continueGuest() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Guest sign-in failed.');
     saveLocalSession(data.session);
-    window.location.href = 'index.html';
   } catch (_) {
     saveLocalSession({ mode: 'guest', name, createdAt: new Date().toISOString() });
-    window.location.href = 'index.html';
   }
+
+  window.location.href = appUrl();
 }
 
 async function saveDisplayName() {
   const msg = document.getElementById('msg');
   const name = (document.getElementById('displayName').value || '').trim();
-  if (!name) { msg.textContent = 'Please enter your name.'; return; }
+
+  if (!name) {
+    msg.textContent = 'Please enter your name.';
+    return;
+  }
+
   try {
     const res = await fetch('/api/profile', {
       method: 'POST',
@@ -97,19 +108,43 @@ async function saveDisplayName() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not save profile.');
+
     saveLocalSession(data.session);
-    window.location.href = 'index.html';
+    window.location.href = appUrl();
   } catch (err) {
-    msg.textContent = err.message || 'Could not save profile.';
+    if (err instanceof TypeError) {
+      let previous = null;
+      try {
+        previous = JSON.parse(localStorage.getItem('bodyxp_session') || 'null');
+      } catch (_) {}
+
+      saveLocalSession({
+        ...(previous || {}),
+        mode: 'local',
+        name,
+        createdAt: previous?.createdAt || new Date().toISOString()
+      });
+
+      msg.textContent = 'Server is unavailable. Continuing on this device only.';
+      window.location.href = appUrl();
+      return;
+    }
+
+    msg.textContent = err.message || 'Could not save profile. Please try again.';
   }
 }
+
+document.getElementById('continueToApp')
+  .addEventListener('click', saveDisplayName);
 
 async function useAnotherAccount() {
   localStorage.removeItem('bodyxp_session');
   localStorage.removeItem('bodyxp_google_profile');
+
   try {
     await fetch('/auth/logout', { method: 'POST', credentials: 'include' });
   } catch (_) {}
+
   window.location.href = '/auth/google';
 }
 
@@ -117,10 +152,12 @@ async function useAnotherAccount() {
   const params = new URLSearchParams(window.location.search);
   const error = params.get('error');
   const msg = document.getElementById('msg');
+
   if (error) msg.textContent = `Google sign-in error: ${error}`;
 
   if (params.get('completeProfile') === '1') {
     const session = await fetchSession();
+
     if (session) {
       saveLocalSession(session);
       document.getElementById('signinActions').style.display = 'none';
