@@ -13,13 +13,14 @@ const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const ROOT = __dirname;
+const PUBLIC_ORIGIN = process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`;
 
 const CONFIG = {
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
-  googleRedirectUri: process.env.GOOGLE_REDIRECT_URI || `http://localhost:${PORT}/auth/google/callback`,
+  googleRedirectUri: process.env.GOOGLE_REDIRECT_URI || new URL('/auth/google/callback', PUBLIC_ORIGIN).toString(),
   sessionSecret: process.env.SESSION_SECRET || 'dev-only-change-me',
-  allowedOrigins: (process.env.ALLOWED_ORIGINS || `http://localhost:${PORT}`).split(',').map(v => v.trim()).filter(Boolean)
+  allowedOrigins: (process.env.ALLOWED_ORIGINS || PUBLIC_ORIGIN).split(',').map(v => v.trim()).filter(Boolean)
 };
 
 const COOKIE = {
@@ -228,6 +229,6 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Internal server error.' });
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log(`BodyXP listening on http://localhost:${PORT}`);
 });
