@@ -157,8 +157,69 @@ app.post('/api/profile', verifySameOrigin, requireAuth, (req, res) => {
   res.json({ ok: true, session: updated });
 });
 
+function getAiMealPrompt({ diet, cuisine, ageGroup, goal }) {
+  return `Suggest practical, balanced breakfast, lunch, and dinner ideas. Diet: ${diet}. Cuisine: ${cuisine}. Age group: ${ageGroup}. Goal: ${goal}. Add short serving ideas, use ordinary ingredients, avoid calorie promises and medical advice, and remind the user to check allergies. Keep concise.`;
+}
+async function requestMealProvider(url, headers, body, extractText) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error('Provider returned ' + response.status);
+    const text = extractText(data);
+    if (!text) throw new Error('Provider returned no text');
+    return text;
+  } finally { clearTimeout(timer); }
+}
+app.post('/api/ai-meal-ideas', verifySameOrigin, async (req, res) => {
+  const allowed = {
+    diet: ['veg', 'non-veg'], cuisine: ['indian', 'english', 'indian-english'],
+    ageGroup: ['Child', 'Teen', 'Adult', 'Senior'], goal: ['Fat Loss', 'Muscle Gain', 'Maintenance']
+  };
+  const input = {};
+  for (const [key, values] of Object.entries(allowed)) {
+    if (!values.includes(req.body?.[key])) return res.status(400).json({ error: 'Invalid ' + key + '.' });
+    input[key] = req.body[key];
+  }
+  const prompt = getAiMealPrompt(input);
+  const providers = [
+    ['ChatGPT', process.env.OPENAI_API_KEY, () => requestMealProvider(
+      'https://api.openai.com/v1/responses',
+      { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
+      { model: process.env.OPENAI_MODEL || 'gpt-5.4-mini', input: prompt, store: false, max_output_tokens: 450 },
+      data => data.output_text || (data.output || []).flatMap(item => item.content || []).map(item => item.text || '').join('
+')
+    )],
+    ['Claude', process.env.ANTHROPIC_API_KEY, () => requestMealProvider(
+      'https://api.anthropic.com/v1/messages',
+      { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      { model: process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5-20251001', max_tokens: 450, messages: [{ role: 'user', content: prompt }] },
+      data => (data.content || []).filter(item => item.type === 'text').map(item => item.text).join('
+')
+    )],
+    ['Gemini', process.env.GEMINI_API_KEY, () => requestMealProvider(
+      'https://generativelanguage.googleapis.com/v1beta/interactions',
+      { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json' },
+      { model: process.env.GEMINI_MODEL || 'gemini-3.8-flash', input: prompt, store: false },
+      data => data.output_text || (data.steps || []).flatMap(step => step.content || []).map(item => item.text || '').join('
+')
+    )]
+  ];
+  const results = await Promise.all(providers.map(async ([provider, apiKey, request]) => {
+    if (!apiKey) return { provider, ok: false, text: 'Not configured yet.' };
+    try { return { provider, ok: true, text: await request() }; }
+    catch (error) {
+      console.error('[meal-ai:' + provider + ']', error.name || 'ProviderError');
+      return { provider, ok: false, text: 'Could not get suggestions right now.' };
+    }
+  }));
+  res.json({ results });
+});
+
 app.post('/auth/guest', verifySameOrigin, (req, res) => {
-  const name = String(req.body.name || 'Guest').trim().slice(0, 80) || 'Guest';
+  const name = String(req.body.name || '').trim().slice(0, 80);
+  if (!name) return res.status(400).json({ error: 'Please enter your name to continue as a guest.' });
   const session = {
     mode: 'guest',
     name,
