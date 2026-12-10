@@ -74,10 +74,16 @@
     .done { text-decoration: line-through; opacity: .75; }
     .chip { font-size:11px; border-radius: 999px; background: color-mix(in oklab, var(--primary) 17%, transparent); color: var(--primary); padding: 2px 8px; font-weight: 700; }
     .orientation-tip { margin-top:8px; }
+    .ai-results { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:12px; }
+    .ai-result { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid var(--border); border-radius:12px; padding:12px; background:var(--card); }
+    .ai-consent { display:flex; gap:8px; align-items:flex-start; margin:12px 0; line-height:1.45; }
+    .ai-consent input { width:auto; margin-top:3px; }
+    .btn:disabled { opacity:.55; cursor:not-allowed; }
     .avatar-circle { width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:800; color:#fff; background:linear-gradient(90deg,var(--primary),var(--primary-2)); border:1px solid var(--border); }
 
     @media (max-width: 760px) {
       .grid-2, .grid-3, .kpis { grid-template-columns: 1fr; }
+      .ai-results { grid-template-columns:1fr; }
       .brand { font-size: 24px; }
     }
 
@@ -147,6 +153,15 @@
     </section>
 
     <section class="card" id="output">Fill details and click Generate.</section>
+
+    <section class="card">
+      <h3>AI meal ideas</h3>
+      <p class="small">Get separate suggestions from ChatGPT, Claude, and Gemini using your selected diet, cuisine, age group, and goal. Do not use this for medical or allergy advice.</p>
+      <label class="ai-consent"><input id="aiConsent" type="checkbox" /> I agree to send those four details to OpenAI, Anthropic, and Google to create meal suggestions. Their API usage may have a cost.</label>
+      <button class="btn" id="aiMealButton" type="button" disabled onclick="generateAiMealIdeas()">Ask all three for meal ideas</button>
+      <div id="aiMealStatus" class="small" role="status" aria-live="polite" style="margin-top:8px"></div>
+      <div id="aiMealResults" class="ai-results"></div>
+    </section>
 
     <section class="card">
       <h3>Workout Tracker</h3>
@@ -261,6 +276,45 @@ function generatePlan(){
     <ul class='plan-list'>${weeklyHtml}</ul>
     <p class='small'>Tip Cycle: ${pickRandom(tipPool)} • ${pickRandom(tipPool)}</p>
   `;
+}
+
+document.getElementById('aiConsent').addEventListener('change', event => {
+  document.getElementById('aiMealButton').disabled = !event.target.checked;
+});
+
+async function generateAiMealIdeas(){
+  const status = document.getElementById('aiMealStatus');
+  const results = document.getElementById('aiMealResults');
+  const button = document.getElementById('aiMealButton');
+  if (!document.getElementById('aiConsent').checked) return;
+  const ageValue = Number(document.getElementById('age').value);
+  if (!Number.isFinite(ageValue) || ageValue < 1 || ageValue > 120) {
+    status.textContent = 'Enter a valid age in the Meal Planner first.'; return;
+  }
+  const goal = goalStatus(Number(document.getElementById('weight').value), Number(document.getElementById('target').value));
+  if (!['Fat Loss', 'Muscle Gain', 'Maintenance'].includes(goal)) {
+    status.textContent = 'Enter your current and target weight in the Meal Planner first.'; return;
+  }
+  button.disabled = true;
+  status.textContent = 'Asking ChatGPT, Claude, and Gemini…';
+  results.replaceChildren();
+  try {
+    const response = await fetch('/api/ai-meal-ideas', {
+      method:'POST', credentials:'include', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ diet:diet.value, cuisine:cuisine.value, ageGroup:ageGroup(ageValue), goal })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'AI meal requests are unavailable.');
+    for (const result of data.results || []) {
+      const card = document.createElement('article'); card.className = 'ai-result';
+      const heading = document.createElement('h4'); heading.textContent = result.provider + (result.ok ? '' : ' — unavailable');
+      const content = document.createElement('div'); content.textContent = result.text;
+      card.append(heading, content); results.append(card);
+    }
+    status.textContent = 'Suggestions are ready. Check ingredients and allergies before eating.';
+  } catch (error) {
+    status.textContent = error instanceof TypeError ? 'The AI feature needs the online app server. Open the deployed app and try again.' : error.message;
+  } finally { button.disabled = !document.getElementById('aiConsent').checked; }
 }
 
 function renderWorkouts(){
