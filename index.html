@@ -201,6 +201,9 @@
   </main>
 
 <script>
+const AI_API_BASE_URL = window.location.hostname.endsWith('github.io')
+  ? 'https://rishtech-lang-health-planner.onrender.com'
+  : '';
 const K = {
   workouts: 'bodyxp_workouts', reminders: 'bodyxp_reminders', testimonials: 'bodyxp_testimonials',
   theme: 'bodyxp_theme', visits: 'bodyxp_visits', lastVisit: 'bodyxp_last_visit'
@@ -299,8 +302,8 @@ async function generateAiMealIdeas(){
   status.textContent = 'Asking ChatGPT, Claude, and Gemini…';
   results.replaceChildren();
   try {
-    const response = await fetch('/api/ai-meal-ideas', {
-      method:'POST', credentials:'include', headers:{'Content-Type':'application/json'},
+    const response = await fetch((AI_API_BASE_URL || '') + '/api/ai-meal-ideas', {
+      method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({ diet:diet.value, cuisine:cuisine.value, ageGroup:ageGroup(ageValue), goal })
     });
     const data = await response.json();
