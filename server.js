@@ -20,7 +20,7 @@ const CONFIG = {
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
   googleRedirectUri: process.env.GOOGLE_REDIRECT_URI || new URL('/auth/google/callback', PUBLIC_ORIGIN).toString(),
   sessionSecret: process.env.SESSION_SECRET || 'dev-only-change-me',
-  allowedOrigins: (process.env.ALLOWED_ORIGINS || PUBLIC_ORIGIN).split(',').map(v => v.trim()).filter(Boolean)
+  allowedOrigins: (process.env.ALLOWED_ORIGINS || [PUBLIC_ORIGIN, 'https://rishtech-lang.github.io'].join(',')).split(',').map(v => v.trim()).filter(Boolean)
 };
 
 const COOKIE = {
@@ -139,6 +139,19 @@ app.use(compression());
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 app.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: true, legacyHeaders: false }));
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  if (origin && CONFIG.allowedOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      return res.sendStatus(204);
+    }
+  }
+  next();
+});
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'bodyxp', time: new Date().toISOString() });
@@ -188,22 +201,19 @@ app.post('/api/ai-meal-ideas', verifySameOrigin, async (req, res) => {
       'https://api.openai.com/v1/responses',
       { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
       { model: process.env.OPENAI_MODEL || 'gpt-5.4-mini', input: prompt, store: false, max_output_tokens: 450 },
-      data => data.output_text || (data.output || []).flatMap(item => item.content || []).map(item => item.text || '').join('
-')
+      data => data.output_text || (data.output || []).flatMap(item => item.content || []).map(item => item.text || '').join('\n')
     )],
     ['Claude', process.env.ANTHROPIC_API_KEY, () => requestMealProvider(
       'https://api.anthropic.com/v1/messages',
       { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       { model: process.env.ANTHROPIC_MODEL || 'claude-haiku-4-5-20251001', max_tokens: 450, messages: [{ role: 'user', content: prompt }] },
-      data => (data.content || []).filter(item => item.type === 'text').map(item => item.text).join('
-')
+      data => (data.content || []).filter(item => item.type === 'text').map(item => item.text).join('\n')
     )],
     ['Gemini', process.env.GEMINI_API_KEY, () => requestMealProvider(
       'https://generativelanguage.googleapis.com/v1beta/interactions',
       { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json' },
       { model: process.env.GEMINI_MODEL || 'gemini-3.8-flash', input: prompt, store: false },
-      data => data.output_text || (data.steps || []).flatMap(step => step.content || []).map(item => item.text || '').join('
-')
+      data => data.output_text || (data.steps || []).flatMap(step => step.content || []).map(item => item.text || '').join('\n')
     )]
   ];
   const results = await Promise.all(providers.map(async ([provider, apiKey, request]) => {
